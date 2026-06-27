@@ -1,6 +1,30 @@
-.venv/
+# Python
 __pycache__/
 *.py[cod]
-*.egg-info/
-data/
+*.so
+
+# Virtual Environment
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# macOS
 .DS_Store
+
+# VSCode
+.vscode/
+
+# PyCharm
+.idea/
+
+# 実験データ
+project/data/
+
+# 実験結果
+project/results/
+
+# 一時ファイル
+*.log

@@ -3,12 +3,15 @@
 
 各 step（または指定間隔）で Loss / Accuracy / 勾配 / パラメータ /
 更新ベクトル / Optimizer 内部状態を記録する。
+
+heavy データは HistoryStoreWriter 経由でチャンク単位にディスクへ保存し、
+RAM から即座に解放する。
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import numpy as np
 import torch
@@ -17,6 +20,7 @@ from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 
 from config import ExperimentConfig
+from history_store import HistoryStoreRef, HistoryStoreWriter
 from utils import (
     compute_gradient_norm,
     compute_layer_updates,
@@ -32,35 +36,6 @@ from utils import (
 logger = logging.getLogger(__name__)
 
 
-def _init_history() -> Dict[str, Any]:
-    """
-    記録用辞書の初期化。
-
-    将来 Hessian 解析等のフィールドをここに追加する。
-    """
-    return {
-        "steps": [],
-        "epoch": [],
-        "loss": [],
-        "accuracy": [],
-        "learning_rate": [],
-        "gradient_norm": [],
-        "parameter_norm": [],
-        # 層別: 各要素は {layer_name: np.ndarray} の dict
-        "layer_gradients": [],
-        "layer_parameters": [],
-        "layer_updates": [],
-        # flatten 版
-        "flat_parameters": [],
-        "flat_gradients": [],
-        "flat_updates": [],
-        # Optimizer 状態（存在する場合のみ記録）
-        "momentum": [],
-        "adam_m": [],
-        "adam_v": [],
-    }
-
-
 def _should_record(step: int, cfg: ExperimentConfig) -> bool:
     """この step で履歴を記録するか判定。"""
     if step % cfg.train.record_every_n_steps != 0:
@@ -71,8 +46,7 @@ def _should_record(step: int, cfg: ExperimentConfig) -> bool:
     return True
 
 
-def _record_step(
-    history: Dict[str, Any],
+def _collect_step_data(
     model: nn.Module,
     optimizer: Optimizer,
     old_params: List[torch.Tensor],
@@ -80,38 +54,25 @@ def _record_step(
     accuracy: float,
     global_step: int,
     epoch: int,
-) -> None:
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
-    1 step 分の情報を history に追加する。
+    1 step 分のスカラー指標と heavy データを分離して収集する。
 
-    Parameters
-    ----------
-    history : dict
-        記録先辞書。
-    model : nn.Module
-        学習中モデル。
-    optimizer : Optimizer
-        Optimizer インスタンス。
-    old_params : list
-        step 前のパラメータスナップショット。
-    loss_val : float
-        現在の loss 値。
-    accuracy : float
-        現在の accuracy（0〜1）。
-    global_step : int
-        グローバル step 番号。
-    epoch : int
-        現在の epoch。
+    Returns
+    -------
+    Tuple[dict, dict]
+        (scalars, heavy)
     """
-    history["steps"].append(global_step)
-    history["epoch"].append(epoch)
-    history["loss"].append(loss_val)
-    history["accuracy"].append(accuracy)
-    history["learning_rate"].append(get_current_lr(optimizer))
-    history["gradient_norm"].append(compute_gradient_norm(model))
-    history["parameter_norm"].append(compute_parameter_norm(model))
+    scalars = {
+        "steps": global_step,
+        "epoch": epoch,
+        "loss": loss_val,
+        "accuracy": accuracy,
+        "learning_rate": get_current_lr(optimizer),
+        "gradient_norm": compute_gradient_norm(model),
+        "parameter_norm": compute_parameter_norm(model),
+    }
 
-    # 層別勾配
     layer_grads: Dict[str, np.ndarray] = {}
     for name, layer in model.get_named_linear_layers():
         if layer.weight.grad is not None:
@@ -122,9 +83,7 @@ def _record_step(
             layer_grads[f"{name}_bias"] = (
                 layer.bias.grad.detach().cpu().numpy().copy()
             )
-    history["layer_gradients"].append(layer_grads)
 
-    # 層別パラメータ
     layer_params: Dict[str, np.ndarray] = {}
     for name, layer in model.get_named_linear_layers():
         layer_params[f"{name}_weight"] = (
@@ -134,24 +93,22 @@ def _record_step(
             layer_params[f"{name}_bias"] = (
                 layer.bias.data.detach().cpu().numpy().copy()
             )
-    history["layer_parameters"].append(layer_params)
 
-    # 層別更新量
     layer_names = [n for n, _ in model.get_named_linear_layers()]
-    history["layer_updates"].append(
-        compute_layer_updates(old_params, model, layer_names)
-    )
-
-    # flatten
-    history["flat_parameters"].append(flatten_params(model))
-    history["flat_gradients"].append(flatten_gradients(model))
-    history["flat_updates"].append(compute_update(old_params, model))
-
-    # Optimizer 内部状態
     opt_state = extract_optimizer_state(optimizer, model)
-    history["momentum"].append(opt_state.get("momentum"))
-    history["adam_m"].append(opt_state.get("adam_m"))
-    history["adam_v"].append(opt_state.get("adam_v"))
+
+    heavy = {
+        "layer_gradients": layer_grads,
+        "layer_parameters": layer_params,
+        "layer_updates": compute_layer_updates(old_params, model, layer_names),
+        "flat_parameters": flatten_params(model),
+        "flat_gradients": flatten_gradients(model),
+        "flat_updates": compute_update(old_params, model),
+        "momentum": opt_state.get("momentum"),
+        "adam_m": opt_state.get("adam_m"),
+        "adam_v": opt_state.get("adam_v"),
+    }
+    return scalars, heavy
 
 
 def train_one_epoch(
@@ -160,12 +117,12 @@ def train_one_epoch(
     dataloader: DataLoader,
     device: torch.device,
     epoch: int,
-    history: Dict[str, Any],
+    store_writer: HistoryStoreWriter,
     global_step: int,
     cfg: ExperimentConfig,
 ) -> int:
     """
-    1 epoch 分の学習を実行し、履歴を記録する。
+    1 epoch 分の学習を実行し、履歴をチャンクストアへ記録する。
 
     Returns
     -------
@@ -179,7 +136,6 @@ def train_one_epoch(
         data = data.to(device)
         target = target.to(device)
 
-        # --- step 前スナップショット ---
         old_params = snapshot_params(model)
 
         optimizer.zero_grad()
@@ -188,17 +144,14 @@ def train_one_epoch(
         loss.backward()
         optimizer.step()
 
-        # --- メトリクス計算 ---
         with torch.no_grad():
             pred = output.argmax(dim=1)
             correct = (pred == target).sum().item()
             accuracy = correct / target.size(0)
             loss_val = loss.item()
 
-        # --- 履歴記録 ---
         if _should_record(global_step, cfg):
-            _record_step(
-                history,
+            scalars, heavy = _collect_step_data(
                 model,
                 optimizer,
                 old_params,
@@ -207,8 +160,9 @@ def train_one_epoch(
                 global_step,
                 epoch,
             )
+            store_writer.append_scalars(scalars)
+            store_writer.append_heavy(heavy)
 
-        # --- コンソールログ ---
         if global_step % cfg.train.log_interval == 0:
             logger.info(
                 "Epoch %d | Step %d | Loss: %.4f | Acc: %.4f | GradNorm: %.4f",
@@ -221,7 +175,6 @@ def train_one_epoch(
 
         global_step += 1
 
-        # 最大記録 step 数に達したら epoch 内ループを抜ける
         max_steps = cfg.train.max_recorded_steps
         if max_steps is not None and global_step >= max_steps:
             break
@@ -235,37 +188,30 @@ def train(
     train_loader: DataLoader,
     cfg: ExperimentConfig,
     device: torch.device,
-) -> Dict[str, Any]:
+    store_writer: HistoryStoreWriter,
+) -> HistoryStoreRef:
     """
-    全 epoch の学習を実行し、履歴辞書を返す。
+    全 epoch の学習を実行し、ディスク上の履歴参照を返す。
 
     Parameters
     ----------
-    model : nn.Module
-        学習対象モデル。
-    optimizer : Optimizer
-        Optimizer。
-    train_loader : DataLoader
-        学習データ。
-    cfg : ExperimentConfig
-        実験設定。
-    device : torch.device
-        計算デバイス。
+    store_writer : HistoryStoreWriter
+        チャンク書き込みライター。
 
     Returns
     -------
-    Dict[str, Any]
-        記録された履歴辞書。
+    HistoryStoreRef
+        保存済み履歴への参照（RAM に全データは載らない）。
     """
-    history = _init_history()
     global_step = 0
 
     logger.info(
-        "学習開始: epochs=%d, optimizer=%s, lr=%.6f, device=%s",
+        "学習開始: epochs=%d, optimizer=%s, lr=%.6f, device=%s, chunk_size=%d",
         cfg.train.epochs,
         cfg.optimizer.name,
         cfg.optimizer.lr,
         device,
+        cfg.train.chunk_size,
     )
 
     for epoch in range(cfg.train.epochs):
@@ -275,7 +221,7 @@ def train(
             train_loader,
             device,
             epoch,
-            history,
+            store_writer,
             global_step,
             cfg,
         )
@@ -285,24 +231,6 @@ def train(
             logger.info("max_recorded_steps=%d に達したため学習を終了", max_steps)
             break
 
-    logger.info(
-        "学習完了: 記録 step 数 = %d",
-        len(history["steps"]),
-    )
-    return history
-
-
-def reset_model_and_optimizer(
-    model: nn.Module,
-    optimizer: Optimizer,
-) -> None:
-    """
-    比較実験用: モデルと Optimizer を初期状態にリセット。
-
-    注意: 完全な再現には set_seed + モデル再構築が望ましい。
-    本関数は Optimizer 状態のクリアのみ行う。
-    """
-    for p in model.parameters():
-        if p.grad is not None:
-            p.grad.zero_()
-    optimizer.state.clear()
+    store_ref = store_writer.finalize()
+    logger.info("学習完了: 記録 step 数 = %d", store_ref.total_recorded)
+    return store_ref

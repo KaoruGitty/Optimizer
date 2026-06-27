@@ -238,38 +238,43 @@ def plot_manifold_embedding(
 
 
 def plot_training_curves(
-    history: Dict,
+    metrics: Dict,
     save_dir: Path,
     prefix: str = "",
     label: str = "",
 ) -> None:
     """
     Loss / Accuracy / Gradient Norm / Parameter Norm の学習曲線を描画。
+
+    Parameters
+    ----------
+    metrics : dict
+        load_metrics() で読み込んだスカラー指標。
     """
-    steps = history["steps"]
+    steps = metrics["steps"]
 
     fig, axes = plt.subplots(2, 2, figsize=(12, 8))
 
-    axes[0, 0].plot(steps, history["loss"], linewidth=0.8)
+    axes[0, 0].plot(steps, metrics["loss"], linewidth=0.8)
     axes[0, 0].set_xlabel("Step")
     axes[0, 0].set_ylabel("Loss")
     axes[0, 0].set_title(f"Loss {label}")
     axes[0, 0].grid(alpha=0.3)
 
-    axes[0, 1].plot(steps, history["accuracy"], linewidth=0.8, color="green")
+    axes[0, 1].plot(steps, metrics["accuracy"], linewidth=0.8, color="green")
     axes[0, 1].set_xlabel("Step")
     axes[0, 1].set_ylabel("Accuracy")
     axes[0, 1].set_title(f"Accuracy {label}")
     axes[0, 1].grid(alpha=0.3)
 
-    axes[1, 0].plot(steps, history["gradient_norm"], linewidth=0.8, color="red")
+    axes[1, 0].plot(steps, metrics["gradient_norm"], linewidth=0.8, color="red")
     axes[1, 0].set_xlabel("Step")
     axes[1, 0].set_ylabel("Gradient Norm")
     axes[1, 0].set_title(f"Gradient Norm {label}")
     axes[1, 0].set_yscale("log")
     axes[1, 0].grid(alpha=0.3)
 
-    axes[1, 1].plot(steps, history["parameter_norm"], linewidth=0.8, color="purple")
+    axes[1, 1].plot(steps, metrics["parameter_norm"], linewidth=0.8, color="purple")
     axes[1, 1].set_xlabel("Step")
     axes[1, 1].set_ylabel("Parameter Norm")
     axes[1, 1].set_title(f"Parameter Norm {label}")
@@ -282,17 +287,22 @@ def plot_training_curves(
 
 def plot_all_analysis(
     analysis_results: AnalysisResults,
-    history: Dict,
+    metrics: Dict,
     save_dir: Path,
     prefix: str = "",
     label: str = "",
 ) -> None:
     """
     1 実験分の全解析図を一括生成する。
+
+    Parameters
+    ----------
+    metrics : dict
+        スカラー指標のみ（load_metrics() の戻り値）。
     """
     ensure_dirs(save_dir)
 
-    plot_training_curves(history, save_dir, prefix=prefix, label=label)
+    plot_training_curves(metrics, save_dir, prefix=prefix, label=label)
 
     for name, pca_result in analysis_results.pca_results.items():
         plot_pca_variance(pca_result, save_dir, prefix=prefix)
@@ -306,7 +316,7 @@ def plot_all_analysis(
 # Optimizer 比較プロット
 # ---------------------------------------------------------------------------
 def plot_optimizer_comparison(
-    all_histories: Dict[str, Dict],
+    all_metrics: Dict[str, Dict],
     all_pca_results: Dict[str, AnalysisResults],
     save_dir: Path,
 ) -> None:
@@ -315,8 +325,8 @@ def plot_optimizer_comparison(
 
     Parameters
     ----------
-    all_histories : dict
-        {optimizer_name: history}
+    all_metrics : dict
+        {optimizer_name: metrics_dict} — load_metrics() の結果。
     all_pca_results : dict
         {optimizer_name: AnalysisResults}
     save_dir : Path
@@ -327,10 +337,10 @@ def plot_optimizer_comparison(
 
     # --- Loss 比較 ---
     fig, ax = plt.subplots(figsize=(8, 5))
-    for opt_name, hist in all_histories.items():
+    for opt_name, metrics in all_metrics.items():
         ax.plot(
-            hist["steps"],
-            hist["loss"],
+            metrics["steps"],
+            metrics["loss"],
             label=opt_name.upper(),
             color=colors.get(opt_name, "gray"),
             linewidth=0.8,
@@ -345,10 +355,10 @@ def plot_optimizer_comparison(
 
     # --- Accuracy 比較 ---
     fig, ax = plt.subplots(figsize=(8, 5))
-    for opt_name, hist in all_histories.items():
+    for opt_name, metrics in all_metrics.items():
         ax.plot(
-            hist["steps"],
-            hist["accuracy"],
+            metrics["steps"],
+            metrics["accuracy"],
             label=opt_name.upper(),
             color=colors.get(opt_name, "gray"),
             linewidth=0.8,

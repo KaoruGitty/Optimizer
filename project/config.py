@@ -55,6 +55,8 @@ class TrainConfig:
     # 記録する最大 step 数（None = 制限なし）
     max_recorded_steps: Optional[int] = None
     log_interval: int = 100  # コンソール出力間隔
+    # 履歴をディスクへ書き出すチャンクサイズ（記録 step 数ベース）
+    chunk_size: int = 100
 
 
 @dataclass

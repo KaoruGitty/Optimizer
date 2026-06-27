@@ -27,11 +27,11 @@
     "batch_size": 128,
     "num_workers": 2,
     "record_every_n_steps": 5,
-    "max_recorded_steps": 50,
+    "max_recorded_steps": 20,
     "log_interval": 100
   },
   "analysis": {
-    "n_pca_components": 10,
+    "n_pca_components": 5,
     "run_manifold": true,
     "manifold_method": "isomap",
     "manifold_n_components": 2,
@@ -44,7 +44,7 @@
   "results_dir": "/Volumes/FUKUI-SSD01/Optimizer/project/results",
   "plots_dir": "/Volumes/FUKUI-SSD01/Optimizer/project/results/plots",
   "history_dir": "/Volumes/FUKUI-SSD01/Optimizer/project/results/saved_history",
-  "run_comparison": false,
+  "run_comparison": true,
   "comparison_optimizers": [
     "sgd",
     "momentum",

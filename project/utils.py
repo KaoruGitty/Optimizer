@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -23,6 +24,25 @@ from torchvision import datasets, transforms
 from config import DatasetName, ExperimentConfig, OptimizerConfig, OptimizerName
 
 logger = logging.getLogger(__name__)
+
+
+def get_ram_usage_mb() -> float:
+    """
+    現在プロセスの RSS メモリ使用量 [MB] を返す。
+
+    psutil が無い環境では resource モジュールにフォールバックする。
+    """
+    try:
+        import psutil
+
+        return psutil.Process().memory_info().rss / (1024 * 1024)
+    except ImportError:
+        import resource
+
+        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        if sys.platform == "darwin":
+            return usage / (1024 * 1024)
+        return usage / 1024
 
 
 # ---------------------------------------------------------------------------

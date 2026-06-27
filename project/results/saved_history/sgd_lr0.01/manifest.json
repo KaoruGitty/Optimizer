@@ -1,0 +1,25 @@
+{
+  "total_recorded": 25,
+  "num_chunks": 3,
+  "chunk_size": 10,
+  "heavy_keys": [
+    "layer_gradients",
+    "layer_parameters",
+    "layer_updates",
+    "flat_parameters",
+    "flat_gradients",
+    "flat_updates",
+    "momentum",
+    "adam_m",
+    "adam_v"
+  ],
+  "scalar_keys": [
+    "steps",
+    "epoch",
+    "loss",
+    "accuracy",
+    "learning_rate",
+    "gradient_norm",
+    "parameter_norm"
+  ]
+}
